@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Currency Exchange — Economics Practice Tool</title>
+  <link rel="stylesheet" href="style.css" />
+  
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+</head>
+<body>
+
+<div id="app" :class="{ 'dark': darkMode }">
+
+  <header class="header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-icon">₿</span>
+        <div>
+          <div class="brand-title">CurrencyX</div>
+          <div class="brand-sub">Student Exchange Simulator</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span class="last-update">Updated: {{ lastUpdate }}</span>
+        <button class="btn btn-icon" @click="toggleTheme" :title="darkMode ? 'Light mode' : 'Dark mode'">
+          {{ darkMode ? '☀️' : '🌙' }}
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main">
+
+    <section class="stats-row" aria-label="Portfolio summary">
+      <div class="stat-card">
+        <div class="stat-label">Transactions</div>
+        <div class="stat-value">{{ transactions.length }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Volume (USD)</div>
+        <div class="stat-value">${{ totalVolume }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Total Fees</div>
+        <div class="stat-value red">${{ totalFees }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Net P&L</div>
+        <div class="stat-value" :class="netPnl >= 0 ? 'green' : 'red'">
+          {{ netPnl >= 0 ? '+' : '' }}${{ Math.abs(netPnl).toFixed(2) }}
+        </div>
+      </div>
+    </section>
+
+    <section class="action-row">
+      <button class="btn btn-warn" @click="fluctuateMarket">
+        📊 Market Fluctuation ±5%
+      </button>
+      <button class="btn btn-danger" @click="resetPortfolio">
+        🔄 Reset Portfolio
+      </button>
+      <button class="btn btn-info" @click="fetchRates">
+        🔃 Refresh Rates
+      </button>
+    </section>
+
+    <section class="grid-2">
+
+      <div class="card">
+        <h2 class="card-title">💱 Currency Converter</h2>
+
+        <div class="form-group">
+          <label class="form-label" for="amount">Amount</label>
+          <input
+            id="amount"
+            v-model.number="form.amount"
+            type="number"
+            class="form-input"
+            placeholder="Enter amount..."
+            min="0"
+            step="any"
+            @input="computePreview"
+          />
+        </div>
+
+        <div class="row-2">
+          <div class="form-group">
+            <label class="form-label" for="fromCur">From</label>
+            <select id="fromCur" v-model="form.from" class="form-input" @change="computePreview">
+              <option v-for="c in currencies" :key="c.code" :value="c.code">
+                {{ c.flag }} {{ c.code }} — {{ c.name }}
+              </option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="toCur">To</label>
+            <select id="toCur" v-model="form.to" class="form-input" @change="computePreview">
+              <option v-for="c in currencies" :key="c.code" :value="c.code">
+                {{ c.flag }} {{ c.code }} — {{ c.name }}
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <div class="fee-alert" v-if="preview.feeRate > 0.015" role="alert">
+          ⚠️ High fee alert! This transaction carries a <strong>{{ (preview.feeRate * 100).toFixed(2) }}%</strong> service fee — above 1.5% threshold.
+        </div>
+
+        <div class="result-box" v-if="preview.converted">
+          <div class="result-amount">{{ fmtCurrency(preview.converted, form.to) }}</div>
+          <div class="result-meta">
+            Rate: 1 {{ form.from }} = {{ preview.rate.toFixed(4) }} {{ form.to }}
+          </div>
+          <div class="result-meta">
+            Fee: {{ (preview.feeRate * 100).toFixed(2) }}%
+            = {{ fmtCurrency(preview.feeAmt, form.from) }}
+            (deducted before conversion)
+          </div>
+        </div>
+        <div class="result-box result-empty" v-else>
+          Enter an amount to preview the conversion
+        </div>
+
+        <button class="btn btn-primary btn-full" @click="executeConvert" :disabled="!preview.converted">
+          ✅ Convert & Record Transaction
+        </button>
+      </div>
+
+      <!-- Rates Table Card -->
+      <div class="card">
+        <h2 class="card-title">📈 Live Exchange Rates</h2>
+        <p class="card-subtitle">Base currency: USD · Source: ExchangeRate-API</p>
+
+        <table class="rate-table" aria-label="Current exchange rates">
+          <thead>
+            <tr>
+              <th>Currency</th>
+              <th>Rate (per USD)</th>
+              <th>Change</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="c in currencies" :key="c.code" :class="{ 'row-flash': c.flashing }">
+              <td>
+                <span class="cur-flag">{{ c.flag }}</span>
+                <strong>{{ c.code }}</strong>
+                <span class="cur-name">{{ c.name }}</span>
+              </td>
+              <td class="mono">
+                {{ c.code === 'JPY' ? rates[c.code].toFixed(2) : rates[c.code].toFixed(4) }}
+              </td>
+              <td>
+                <span class="change-badge"
+                  :class="rateChange[c.code] > 0 ? 'up' : rateChange[c.code] < 0 ? 'down' : 'flat'">
+                  {{ rateChange[c.code] > 0 ? '▲' : rateChange[c.code] < 0 ? '▼' : '—' }}
+                  {{ Math.abs(rateChange[c.code]).toFixed(2) }}%
+                </span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="rate-note">
+          Service fee: 0.5% – 2.0% (randomised per transaction) ·
+          <span class="red">Fees &gt;1.5% trigger high-fee alert</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Transaction History -->
+    <div class="card">
+      <div class="history-header">
+        <h2 class="card-title">🧾 Transaction History</h2>
+        <span class="history-count" v-if="transactions.length">
+          {{ transactions.length }} transaction{{ transactions.length !== 1 ? 's' : '' }}
+        </span>
+      </div>
+
+      <div class="history-empty" v-if="!transactions.length">
+        <span>No transactions recorded yet. Make your first conversion above!</span>
+      </div>
+
+      <div class="history-list" v-else>
+        <div
+          class="history-item"
+          v-for="tx in transactions"
+          :key="tx.id"
+          :class="{ 'high-fee': tx.feeRate > 0.015 }"
+        >
+          <div class="tx-main">
+            <div class="tx-from">{{ fmtCurrency(tx.amount, tx.from) }} {{ tx.from }}</div>
+            <div class="tx-arrow">→</div>
+            <div class="tx-to">{{ fmtCurrency(tx.converted, tx.to) }} {{ tx.to }}</div>
+          </div>
+          <div class="tx-meta">
+            <span>Rate: {{ tx.rate.toFixed(4) }}</span>
+            <span class="tx-fee" :class="tx.feeRate > 0.015 ? 'red' : ''">
+              Fee: {{ (tx.feeRate * 100).toFixed(2) }}% ({{ fmtCurrency(tx.feeAmt, tx.from) }})
+            </span>
+            <span class="tx-time">{{ tx.timestamp }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <footer class="footer">
+    <span>CurrencyX © {{ new Date().getFullYear() }} — Built with Vue 3 · For educational use only</span>
+  </footer>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
